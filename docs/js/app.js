@@ -149,6 +149,7 @@ function switchTab(name) {
   document.getElementById('tab-' + name).classList.add('active');
   document.querySelector(`[data-tab="${name}"]`).classList.add('active');
   if (name === 'nutrition') loadTodayNutrition();
+  if (name === 'checkin')   openCheckin();
 }
 function switchSubTab(name) {
   const activeTab = document.querySelector('.tab-section.active');
@@ -2384,6 +2385,7 @@ const _ci = { date: '', auto: {}, g: {}, d: {} };
 function setCheckinStart(v) {
   localStorage.setItem('checkin_start', v || '');
   showToast(v ? `✓ 打卡开始日期：${v}` : '已清除打卡开始日期', 'success');
+  if (_ci.date) loadCheckin();
 }
 
 function _ciStore(scope) { return scope === 'g' ? 'checkin_profile' : `checkin_${_ci.date}`; }
@@ -2578,15 +2580,9 @@ ${nutrition ? `营养合计：${nutrition}\n` : ''}全天饮水量：${v('water'
 
 function openCheckin() {
   if (!document.getElementById('ci-form').innerHTML) _ciRenderForm();
-  document.getElementById('ci-date').value = localDate();
-  document.getElementById('ci-overlay').classList.add('show');
-  document.getElementById('ci-modal').classList.add('show');
+  const dateEl = document.getElementById('ci-date');
+  if (!dateEl.value) dateEl.value = localDate();
   loadCheckin();
-}
-
-function closeCheckin() {
-  document.getElementById('ci-overlay').classList.remove('show');
-  document.getElementById('ci-modal').classList.remove('show');
 }
 
 async function loadCheckin() {
@@ -2604,7 +2600,7 @@ async function loadCheckin() {
   if (_ci.date !== date) return;
   _ci.auto = _ciAutoValues(date, data);
   const hints = [];
-  if (!localStorage.getItem('checkin_start')) hints.push('还没设置打卡开始日期（设置页），天数会留空');
+  if (!localStorage.getItem('checkin_start')) hints.push('先在上面设置打卡开始日期，天数才会显示');
   if (data.offline) hints.push('没连上数据库，只用了本地缓存的记录');
   status.textContent = hints.join('；');
   _ciFill();

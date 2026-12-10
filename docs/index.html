@@ -22,7 +22,7 @@
 <body>
 
   <header class="app-header">
-    <span class="app-title">💪 健身日志 <span class="app-version">v36</span></span>
+    <span class="app-title">💪 健身日志 <span class="app-version">v37</span></span>
     <span class="header-date" id="header-date"></span>
   </header>
 
@@ -447,6 +447,28 @@
       </div>
     </section>
 
+    <!-- ══ TAB: 打卡 ══ -->
+    <section class="tab-section" id="tab-checkin">
+      <div class="ci-header">
+        <div class="ci-start-row">
+          <label class="field-label" for="ci-start">打卡开始日期（第 1 天）</label>
+          <input type="date" id="ci-start" class="field-input" onchange="setCheckinStart(this.value)" />
+        </div>
+        <div class="ci-top">
+          <input type="date" id="ci-date" class="field-input" onchange="loadCheckin()" />
+          <span id="ci-day" class="ci-day"></span>
+          <button class="filter-btn" onclick="resetCheckinAuto()">↺ 重新读取记录</button>
+        </div>
+        <div id="ci-status" class="field-hint"></div>
+      </div>
+      <div id="ci-form"></div>
+      <div>
+        <label class="field-label">预览 <span class="field-hint">可以直接在这里改，改完再复制</span></label>
+        <textarea id="ci-preview" class="field-textarea ci-preview"></textarea>
+      </div>
+      <button class="save-btn save-btn-green" onclick="copyCheckin()">📋 复制打卡文字</button>
+    </section>
+
     <!-- ══ TAB: 设置 ══ -->
     <section class="tab-section" id="tab-settings">
       <div class="settings-card">
@@ -608,14 +630,6 @@ CREATE POLICY "open" ON food_library   FOR ALL TO anon USING (true) WITH CHECK (
       </div>
 
       <div class="settings-card">
-        <h2 class="settings-title">📤 每日打卡</h2>
-        <p class="settings-desc">按打卡模板生成文字：网站里有记录的自动填好，没有的可以自己补，填过的内容会记住。</p>
-        <label class="field-label" style="margin-top:.6rem">打卡开始日期（这一天算第 1 天）</label>
-        <input type="date" id="ci-start" class="field-input" onchange="setCheckinStart(this.value)" />
-        <button class="save-btn save-btn-green" onclick="openCheckin()" style="margin-top:.6rem;width:100%">生成打卡文字</button>
-      </div>
-
-      <div class="settings-card">
         <h2 class="settings-title">一键导出全部数据</h2>
         <p class="settings-desc">将运动、营养、体测三类历史记录分别下载为 CSV 文件，可用 Excel 打开。</p>
         <div class="export-date-row" style="margin-top:.6rem">
@@ -644,6 +658,9 @@ CREATE POLICY "open" ON food_library   FOR ALL TO anon USING (true) WITH CHECK (
     </button>
     <button class="nav-btn" data-tab="body" onclick="switchTab('body')">
       <span class="nav-icon">⚖️</span><span class="nav-label">体测</span>
+    </button>
+    <button class="nav-btn" data-tab="checkin" onclick="switchTab('checkin')">
+      <span class="nav-icon">📤</span><span class="nav-label">打卡</span>
     </button>
     <button class="nav-btn" data-tab="settings" onclick="switchTab('settings')">
       <span class="nav-icon">⚙️</span><span class="nav-label">设置</span>
@@ -822,29 +839,6 @@ CREATE POLICY "open" ON food_library   FOR ALL TO anon USING (true) WITH CHECK (
       </div>
       <div id="cook-result" class="cook-result"></div>
       <button class="save-btn save-btn-green" id="cook-editor-save-btn" onclick="saveCook()">保存并加入食物库</button>
-    </div>
-  </div>
-
-  <!-- Daily Check-in Modal -->
-  <div class="overlay" id="ci-overlay" onclick="closeCheckin()"></div>
-  <div class="bottom-sheet" id="ci-modal">
-    <div class="modal-header">
-      <span class="modal-title">📤 每日打卡</span>
-      <button class="modal-close" onclick="closeCheckin()">✕</button>
-    </div>
-    <div style="padding:.9rem;display:flex;flex-direction:column;gap:.75rem;overflow-y:auto;max-height:80vh">
-      <div class="ci-top">
-        <input type="date" id="ci-date" class="field-input" onchange="loadCheckin()" />
-        <span id="ci-day" class="ci-day"></span>
-        <button class="filter-btn" onclick="resetCheckinAuto()">↺ 重新读取记录</button>
-      </div>
-      <div id="ci-status" class="field-hint"></div>
-      <div id="ci-form"></div>
-      <div>
-        <label class="field-label">预览 <span class="field-hint">可以直接在这里改，改完再复制</span></label>
-        <textarea id="ci-preview" class="field-textarea ci-preview"></textarea>
-      </div>
-      <button class="save-btn save-btn-green" onclick="copyCheckin()">📋 复制打卡文字</button>
     </div>
   </div>
 
