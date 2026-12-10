@@ -1,4 +1,4 @@
-const CACHE = 'fitness-v35';
+const CACHE = 'fitness-v36';
 const ASSETS = [
   '/Fitness/',
   '/Fitness/index.html',

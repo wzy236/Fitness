@@ -194,7 +194,7 @@ function renderTodayNutrition() {
     tp += +r.protein; tc += +r.carbs; tf += +r.fat; tk += +r.calories;
     const timeStr = new Date(r.created_at).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'});
     const foods = Array.isArray(r.food_items) && r.food_items.length
-      ? `<div class="today-food-tags">${r.food_items.map(fi => `<span class="today-food-tag">${fi.name} ${Math.round(fi.grams)}g</span>`).join('')}</div>`
+      ? `<div class="today-food-tags">${r.food_items.map(fi => `<span class="today-food-tag">${fi.name} ${_foodAmount(fi)}</span>`).join('')}</div>`
       : '';
     return `<div class="today-nut-entry">
       <div class="today-nut-meta">
@@ -1409,7 +1409,9 @@ async function saveNutrition() {
       notes:      document.getElementById('nut-notes').value.trim(),
       food_items: nutFoodItems.map(item => {
         const r = item.grams / (item.food.serving_size || 100);
-        return { name: item.food.name, grams: item.grams,
+        const amount = item.isMealPrep ? `${item.displayAmt}份`
+          : item.displayUnit === 'g' ? null : `${item.displayAmt}${item.displayUnit}`;
+        return { name: item.food.name, grams: item.grams, ...(amount && { amount }),
           protein: Math.round(item.food.protein * r * 10)/10,
           carbs:   Math.round(item.food.carbs   * r * 10)/10,
           fat:     Math.round(item.food.fat     * r * 10)/10 };
@@ -2030,7 +2032,7 @@ function renderCard(r) {
           <span class="macro-pill c">碳水 ${r.carbs}g</span>
           <span class="macro-pill f">脂肪 ${r.fat}g</span>
         </div>
-        ${Array.isArray(r.food_items) && r.food_items.length ? `<div class="history-food-items">${r.food_items.map(fi => `<span class="history-food-tag">${fi.name} ${Math.round(fi.grams)}g</span>`).join('')}</div>` : ''}
+        ${Array.isArray(r.food_items) && r.food_items.length ? `<div class="history-food-items">${r.food_items.map(fi => `<span class="history-food-tag">${fi.name} ${_foodAmount(fi)}</span>`).join('')}</div>` : ''}
         ${r.notes ? `<div class="history-notes">${r.notes}</div>` : ''}
       </div>
     </div>`;
@@ -2334,6 +2336,8 @@ async function copyForAI() {
   showToast('✓ 已复制，去 Claude.ai 粘贴', 'success');
 }
 
+function _foodAmount(fi) { return fi.amount || `${Math.round(fi.grams)}g`; }
+
 // ── Daily Check-in ──
 // scope 'g' = remembered across days (initial values, circumferences with no DB column); 'd' = per date
 const CI_SECTIONS = [
@@ -2360,6 +2364,7 @@ const CI_SECTIONS = [
   ]},
   { title: '四、饮食与饮水', fields: [
     { key: 'diet',      label: '饮食执行', type: 'choice', scope: 'd', wide: true, chips: ['严格达标', '少量破例', '偏差较大'] },
+    { key: 'foods',     label: '饮食明细（吃了什么）', type: 'textarea', scope: 'd', wide: true },
     { key: 'nutrition', label: '营养合计', scope: 'd', wide: true },
     { key: 'water',     label: '全天饮水量', unit: 'L', scope: 'd' },
   ]},
@@ -2407,7 +2412,7 @@ async function _ciFetch(date) {
       const [body, workout, nutrition] = await Promise.all([
         sbGet('body_metrics', 'select=*&order=measured_at.asc'),
         sbGet('workout_logs', `select=*&date=eq.${date}&order=created_at.asc`),
-        sbGet('nutrition_logs', `select=*&date=eq.${date}`),
+        sbGet('nutrition_logs', `select=*&date=eq.${date}&order=created_at.asc`),
       ]);
       return { body, workout, nutrition, offline: false };
     } catch { /* fall through to cache */ }
@@ -2452,6 +2457,12 @@ function _ciAutoValues(date, { body, workout, nutrition }) {
   const real = nutrition.filter(r => !_isSkippedRecord(r));
   if (real.length) {
     const sum = k => Math.round(real.reduce((s, r) => s + (+r[k] || 0), 0) * 10) / 10;
+    auto.foods = real.map((r, i) => {
+      const items = Array.isArray(r.food_items) ? r.food_items.map(fi => `${fi.name} ${_foodAmount(fi)}`) : [];
+      const note = (r.notes || '').trim();
+      const what = [items.join('、'), note].filter(Boolean).join('；') || `蛋白${+r.protein || 0}g 碳水${+r.carbs || 0}g 脂肪${+r.fat || 0}g`;
+      return `第${i + 1}餐：${what}（${Math.round(+r.calories || 0)}kcal）`;
+    }).join('\n');
     auto.nutrition = `蛋白 ${sum('protein')}g · 碳水 ${sum('carbs')}g · 脂肪 ${sum('fat')}g · ${Math.round(sum('calories'))}kcal`;
   } else if (nutrition.length) {
     auto.nutrition = '当天未记录饮食';
@@ -2549,6 +2560,8 @@ ${v('strength')}
 四、饮食与饮水
 
 饮食执行：${dietLine}
+饮食明细：
+${v('foods')}
 ${nutrition ? `营养合计：${nutrition}\n` : ''}全天饮水量：${v('water')}L
 
 五、作息与身体状态
