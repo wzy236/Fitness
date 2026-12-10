@@ -105,6 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderPickerCategories();
   loadFoodLibrary();
   loadMealPreps();
+  document.getElementById('ci-start').value = localStorage.getItem('checkin_start') || '';
   const { url, key } = sbConfig();
   if (url) document.getElementById('sb-url').value = url;
   if (key) document.getElementById('sb-key').value = key;
@@ -2331,6 +2332,286 @@ async function copyForAI() {
     document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
   }
   showToast('✓ 已复制，去 Claude.ai 粘贴', 'success');
+}
+
+// ── Daily Check-in ──
+// scope 'g' = remembered across days (initial values, circumferences with no DB column); 'd' = per date
+const CI_SECTIONS = [
+  { title: '一、体重记录', fields: [
+    { key: 'init_weight',  label: '初始空腹体重', unit: 'kg', scope: 'g' },
+    { key: 'today_weight', label: '今日空腹体重', unit: 'kg', scope: 'd' },
+  ]},
+  { title: '二、围度记录 · 初始 (cm)', grid: 5, fields: [
+    { key: 'init_waist', label: '腰围', scope: 'g' }, { key: 'init_thigh', label: '大腿', scope: 'g' },
+    { key: 'init_chest', label: '胸围', scope: 'g' }, { key: 'init_hip',   label: '臀围', scope: 'g' },
+    { key: 'init_arm',   label: '手臂', scope: 'g' },
+  ]},
+  { title: '二、围度记录 · 最新 (cm)', grid: 5, fields: [
+    { key: 'cur_waist', label: '腰围', scope: 'd' }, { key: 'cur_thigh', label: '大腿', scope: 'g' },
+    { key: 'cur_chest', label: '胸围', scope: 'g' }, { key: 'cur_hip',   label: '臀围', scope: 'd' },
+    { key: 'cur_arm',   label: '手臂', scope: 'g' },
+  ]},
+  { title: '三、运动详情', fields: [
+    { key: 'strength',    label: '力量训练明细（动作｜组数｜重量｜次数｜休息）', type: 'textarea', scope: 'd', wide: true },
+    { key: 'duration',    label: '总训练时长', scope: 'd' },
+    { key: 'cardio_item', label: '有氧项目', scope: 'd' },
+    { key: 'cardio_min',  label: '有氧时长', unit: '分钟', scope: 'd' },
+    { key: 'feeling',     label: '训练体感状态', scope: 'd', wide: true, chips: ['状态很好', '正常', '有点累', '很疲惫'] },
+  ]},
+  { title: '四、饮食与饮水', fields: [
+    { key: 'diet',      label: '饮食执行', type: 'choice', scope: 'd', wide: true, chips: ['严格达标', '少量破例', '偏差较大'] },
+    { key: 'nutrition', label: '营养合计', scope: 'd', wide: true },
+    { key: 'water',     label: '全天饮水量', unit: 'L', scope: 'd' },
+  ]},
+  { title: '五、作息与身体状态', fields: [
+    { key: 'sleep_hours',   label: '夜间睡眠时长', unit: '小时', scope: 'd' },
+    { key: 'sleep_quality', label: '睡眠质量', scope: 'd', chips: ['很好', '一般', '较差'] },
+    { key: 'hunger',        label: '今日饥饿程度', scope: 'd', wide: true, chips: ['不饿', '轻微饥饿', '比较饿', '非常饿'] },
+    { key: 'mood',          label: '整体精神状态', scope: 'd', wide: true, chips: ['精力充沛', '一般', '疲惫'] },
+  ]},
+  { title: '六、疑问与备注', fields: [
+    { key: 'notes', label: '身体不适、训练困惑、饮食问题等', type: 'textarea', scope: 'd', wide: true },
+  ]},
+];
+const CI_FIELDS = CI_SECTIONS.flatMap(s => s.fields);
+const _ci = { date: '', auto: {}, g: {}, d: {} };
+
+function setCheckinStart(v) {
+  localStorage.setItem('checkin_start', v || '');
+  showToast(v ? `✓ 打卡开始日期：${v}` : '已清除打卡开始日期', 'success');
+}
+
+function _ciStore(scope) { return scope === 'g' ? 'checkin_profile' : `checkin_${_ci.date}`; }
+function _ciSave(scope) { localStorage.setItem(_ciStore(scope), JSON.stringify(_ci[scope])); }
+function _ciValue(f) {
+  const saved = _ci[f.scope];
+  return f.key in saved ? saved[f.key] : (_ci.auto[f.key] ?? '');
+}
+
+function _ciDayNumber(date) {
+  const start = localStorage.getItem('checkin_start');
+  if (!start || !date || date < start) return '';
+  return Math.round((new Date(date + 'T00:00:00') - new Date(start + 'T00:00:00')) / 86400000) + 1;
+}
+
+function _ciCompact(list, unit) {
+  const vals = list.filter(v => v !== '' && v != null).map(String);
+  if (!vals.length) return '—';
+  return (vals.every(v => v === vals[0]) ? vals[0] : vals.join('/')) + unit;
+}
+
+async function _ciFetch(date) {
+  const { url, key } = sbConfig();
+  if (url && key) {
+    try {
+      const [body, workout, nutrition] = await Promise.all([
+        sbGet('body_metrics', 'select=*&order=measured_at.asc'),
+        sbGet('workout_logs', `select=*&date=eq.${date}&order=created_at.asc`),
+        sbGet('nutrition_logs', `select=*&date=eq.${date}`),
+      ]);
+      return { body, workout, nutrition, offline: false };
+    } catch { /* fall through to cache */ }
+  }
+  return {
+    body: [...cachedHistory.body].sort((a, b) => a.measured_at < b.measured_at ? -1 : 1),
+    workout: cachedHistory.workout.filter(r => r.date === date),
+    nutrition: cachedHistory.nutrition.filter(r => r.date === date),
+    offline: true,
+  };
+}
+
+function _ciAutoValues(date, { body, workout, nutrition }) {
+  const start = localStorage.getItem('checkin_start') || '';
+  const auto = {};
+  const day = r => (r.measured_at || '').slice(0, 10);
+  const has = (r, k) => r[k] != null && r[k] !== '';
+  const first = k => body.find(r => has(r, k) && day(r) >= start);
+  const last  = k => [...body].reverse().find(r => has(r, k) && day(r) <= date);
+  const num = r => r ? String(+r) : '';
+
+  auto.init_weight  = num(first('weight')?.weight);
+  auto.today_weight = num(body.find(r => has(r, 'weight') && day(r) === date)?.weight);
+  auto.init_waist = num(first('waist')?.waist);
+  auto.init_hip   = num(first('hip')?.hip);
+  auto.cur_waist  = num(last('waist')?.waist);
+  auto.cur_hip    = num(last('hip')?.hip);
+
+  const exercises = workout.flatMap(w => w.exercises || []);
+  const cardio = exercises.filter(e => e.category === '有氧');
+  auto.strength = exercises.filter(e => e.category !== '有氧').map(e => {
+    const sets = e.sets || [];
+    return `${e.name}｜${sets.length}组｜${_ciCompact(sets.map(s => s.weight), 'lb')}｜${_ciCompact(sets.map(s => s.reps), '次')}｜${e.rest || '—'}`;
+  }).join('\n');
+  const mins = workout.reduce((s, w) => s + (+w.duration || 0), 0);
+  auto.duration = mins ? `${mins}分钟` : '';
+  auto.feeling = workout.map(w => w.notes).filter(Boolean).join('；');
+  auto.cardio_item = cardio.map(e => e.name).join('、');
+  const cmin = cardio.reduce((s, e) => s + (+e.duration_min || 0), 0);
+  auto.cardio_min = cmin ? String(cmin) : '';
+
+  const real = nutrition.filter(r => !_isSkippedRecord(r));
+  if (real.length) {
+    const sum = k => Math.round(real.reduce((s, r) => s + (+r[k] || 0), 0) * 10) / 10;
+    auto.nutrition = `蛋白 ${sum('protein')}g · 碳水 ${sum('carbs')}g · 脂肪 ${sum('fat')}g · ${Math.round(sum('calories'))}kcal`;
+  } else if (nutrition.length) {
+    auto.nutrition = '当天未记录饮食';
+  }
+  return auto;
+}
+
+function _ciRenderForm() {
+  const html = CI_SECTIONS.map((s, si) => `<div class="ci-section">
+    <div class="ci-section-title">${s.title}</div>
+    <div class="ci-grid${s.grid ? ' ci-grid-5' : ''}">
+      ${s.fields.map(f => {
+        const chips = f.chips ? `<div class="ci-chips">${f.chips.map(c =>
+          `<button type="button" class="ci-chip" data-key="${f.key}" data-val="${c}" onclick="ciChip(this)">${c}</button>`).join('')}</div>` : '';
+        const input = f.type === 'choice' ? '' : f.type === 'textarea'
+          ? `<textarea class="field-textarea ci-input" data-key="${f.key}" oninput="ciInput(this)"></textarea>`
+          : `<div class="ci-input-wrap"><input class="field-input ci-input" data-key="${f.key}" oninput="ciInput(this)" />${f.unit ? `<span class="ci-unit">${f.unit}</span>` : ''}</div>`;
+        return `<div class="ci-field${f.wide ? ' ci-wide' : ''}">
+          <label class="field-label">${f.label} <span class="ci-tag" data-tag="${f.key}"></span></label>${input}${chips}</div>`;
+      }).join('')}
+    </div></div>`).join('');
+  document.getElementById('ci-form').innerHTML = html;
+}
+
+function _ciFill() {
+  CI_FIELDS.forEach(f => {
+    const v = _ciValue(f);
+    const el = document.querySelector(`.ci-input[data-key="${f.key}"]`);
+    if (el) {
+      el.value = v;
+      el.placeholder = f.key in _ci.auto && _ci.auto[f.key] === '' ? '无记录，自己填' : '';
+    }
+    document.querySelectorAll(`.ci-chip[data-key="${f.key}"]`).forEach(b => b.classList.toggle('active', b.dataset.val === v));
+    _ciTag(f);
+  });
+  _ciRenderPreview();
+}
+
+function _ciTag(f) {
+  const tag = document.querySelector(`.ci-tag[data-tag="${f.key}"]`);
+  if (!tag) return;
+  const fromRecord = !(f.key in _ci[f.scope]) && _ci.auto[f.key];
+  tag.textContent = fromRecord ? '来自记录' : '';
+  document.querySelector(`.ci-input[data-key="${f.key}"]`)?.classList.toggle('ci-from-record', !!fromRecord);
+}
+
+function ciInput(el) {
+  const f = CI_FIELDS.find(x => x.key === el.dataset.key);
+  _ci[f.scope][f.key] = el.value;
+  _ciSave(f.scope);
+  document.querySelectorAll(`.ci-chip[data-key="${f.key}"]`).forEach(b => b.classList.toggle('active', b.dataset.val === el.value));
+  _ciTag(f);
+  _ciRenderPreview();
+}
+
+function ciChip(btn) {
+  const f = CI_FIELDS.find(x => x.key === btn.dataset.key);
+  const v = _ciValue(f) === btn.dataset.val ? '' : btn.dataset.val;
+  _ci[f.scope][f.key] = v;
+  _ciSave(f.scope);
+  _ciFill();
+}
+
+function _ciRenderPreview() {
+  const v = k => {
+    const s = String(_ciValue(CI_FIELDS.find(f => f.key === k)) ?? '').trim();
+    return s || '____';
+  };
+  const day = _ciDayNumber(_ci.date);
+  const diet = _ciValue(CI_FIELDS.find(f => f.key === 'diet'));
+  const dietLine = ['严格达标', '少量破例', '偏差较大'].map(o => `${o === diet ? '☑' : '□'}${o}`).join(' ');
+  const girth = p => `腰围${v(p + 'waist')}cm、大腿围${v(p + 'thigh')}cm、胸围${v(p + 'chest')}cm、臀围${v(p + 'hip')}cm、手臂围${v(p + 'arm')}cm`;
+  const nutrition = String(_ciValue(CI_FIELDS.find(f => f.key === 'nutrition')) || '').trim();
+  document.getElementById('ci-preview').value =
+`打卡第${day || '____'}天
+
+一、体重记录
+
+初始空腹体重：${v('init_weight')}kg
+今日空腹体重：${v('today_weight')}kg
+
+二、围度记录（每周测量一次更新）
+
+初始围度：${girth('init_')}
+最新围度：${girth('cur_')}
+
+三、运动详情
+
+力量训练明细：动作名称｜组数｜单组重量｜力竭次数｜组间休息时长
+${v('strength')}
+总训练时长：${v('duration')}
+训练体感状态：${v('feeling')}
+有氧安排：项目${v('cardio_item')} 时长${v('cardio_min')}分钟
+
+四、饮食与饮水
+
+饮食执行：${dietLine}
+${nutrition ? `营养合计：${nutrition}\n` : ''}全天饮水量：${v('water')}L
+
+五、作息与身体状态
+
+夜间睡眠时长：${v('sleep_hours')}小时
+睡眠质量：${v('sleep_quality')}
+今日饥饿程度：${v('hunger')}
+整体精神状态：${v('mood')}
+
+六、疑问与备注
+
+身体不适、训练困惑、饮食问题等：${v('notes')}`;
+}
+
+function openCheckin() {
+  if (!document.getElementById('ci-form').innerHTML) _ciRenderForm();
+  document.getElementById('ci-date').value = localDate();
+  document.getElementById('ci-overlay').classList.add('show');
+  document.getElementById('ci-modal').classList.add('show');
+  loadCheckin();
+}
+
+function closeCheckin() {
+  document.getElementById('ci-overlay').classList.remove('show');
+  document.getElementById('ci-modal').classList.remove('show');
+}
+
+async function loadCheckin() {
+  const date = document.getElementById('ci-date').value || localDate();
+  _ci.date = date;
+  _ci.g = JSON.parse(localStorage.getItem('checkin_profile') || '{}');
+  _ci.d = JSON.parse(localStorage.getItem(`checkin_${date}`) || '{}');
+  _ci.auto = {};
+  const day = _ciDayNumber(date);
+  document.getElementById('ci-day').textContent = day ? `第 ${day} 天` : '';
+  const status = document.getElementById('ci-status');
+  status.textContent = '读取记录中…';
+  _ciFill();
+  const data = await _ciFetch(date);
+  if (_ci.date !== date) return;
+  _ci.auto = _ciAutoValues(date, data);
+  const hints = [];
+  if (!localStorage.getItem('checkin_start')) hints.push('还没设置打卡开始日期（设置页），天数会留空');
+  if (data.offline) hints.push('没连上数据库，只用了本地缓存的记录');
+  status.textContent = hints.join('；');
+  _ciFill();
+}
+
+function resetCheckinAuto() {
+  CI_FIELDS.forEach(f => { if (_ci.auto[f.key]) delete _ci[f.scope][f.key]; });
+  _ciSave('g'); _ciSave('d');
+  _ciFill();
+  showToast('✓ 已重新使用记录里的数据', 'success');
+}
+
+async function copyCheckin() {
+  const text = document.getElementById('ci-preview').value;
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  showToast('✓ 打卡文字已复制', 'success');
 }
 
 // ── Delete Record ──
