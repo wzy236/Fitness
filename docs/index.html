@@ -22,7 +22,7 @@
 <body>
 
   <header class="app-header">
-    <span class="app-title">💪 健身日志 <span class="app-version">v37</span></span>
+    <span class="app-title">💪 健身日志 <span class="app-version">v38</span></span>
     <span class="header-date" id="header-date"></span>
   </header>
 
@@ -376,6 +376,13 @@
             </div>
           </div>
           <div class="metric-card">
+            <label class="field-label">胸围</label>
+            <div class="macro-input-wrap">
+              <input type="number" id="body-chest" class="macro-input" placeholder="95.0" min="10" max="200" step="0.1" />
+              <span class="macro-unit">cm</span>
+            </div>
+          </div>
+          <div class="metric-card">
             <label class="field-label">腰围</label>
             <div class="macro-input-wrap">
               <input type="number" id="body-waist" class="macro-input" placeholder="75.0" min="40" max="200" step="0.1" />
@@ -386,6 +393,20 @@
             <label class="field-label">臀围</label>
             <div class="macro-input-wrap">
               <input type="number" id="body-hip" class="macro-input" placeholder="90.0" min="40" max="200" step="0.1" />
+              <span class="macro-unit">cm</span>
+            </div>
+          </div>
+          <div class="metric-card">
+            <label class="field-label">大腿围</label>
+            <div class="macro-input-wrap">
+              <input type="number" id="body-thigh" class="macro-input" placeholder="55.0" min="10" max="200" step="0.1" />
+              <span class="macro-unit">cm</span>
+            </div>
+          </div>
+          <div class="metric-card">
+            <label class="field-label">手臂围</label>
+            <div class="macro-input-wrap">
+              <input type="number" id="body-arm" class="macro-input" placeholder="32.0" min="10" max="200" step="0.1" />
               <span class="macro-unit">cm</span>
             </div>
           </div>
@@ -418,6 +439,9 @@
           <button class="chart-metric-btn"         data-metric="body_fat" onclick="selectBodyMetric(this)">体脂率</button>
           <button class="chart-metric-btn"         data-metric="waist"   onclick="selectBodyMetric(this)">腰围</button>
           <button class="chart-metric-btn"         data-metric="hip"     onclick="selectBodyMetric(this)">臀围</button>
+          <button class="chart-metric-btn"         data-metric="chest"   onclick="selectBodyMetric(this)">胸围</button>
+          <button class="chart-metric-btn"         data-metric="thigh"   onclick="selectBodyMetric(this)">大腿围</button>
+          <button class="chart-metric-btn"         data-metric="arm"     onclick="selectBodyMetric(this)">手臂围</button>
         </div>
         <div class="chart-period-row" id="body-chart-period-row">
           <button class="chart-period-btn active" data-period="daily"   onclick="selectChartPeriod(this)">每日</button>
@@ -531,12 +555,18 @@ CREATE TABLE body_metrics (
   body_fat    DECIMAL(5,2),
   waist       DECIMAL(5,1),
   hip         DECIMAL(5,1),
+  chest       DECIMAL(5,1),
+  thigh       DECIMAL(5,1),
+  arm         DECIMAL(5,1),
   notes       TEXT DEFAULT '',
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 -- 已有表升级（如已建表则执行这两行）
 -- ALTER TABLE body_metrics ADD COLUMN IF NOT EXISTS waist DECIMAL(5,1);
 -- ALTER TABLE body_metrics ADD COLUMN IF NOT EXISTS hip   DECIMAL(5,1);
+-- ALTER TABLE body_metrics ADD COLUMN IF NOT EXISTS chest DECIMAL(5,1);
+-- ALTER TABLE body_metrics ADD COLUMN IF NOT EXISTS thigh DECIMAL(5,1);
+-- ALTER TABLE body_metrics ADD COLUMN IF NOT EXISTS arm   DECIMAL(5,1);
 
 -- 训练计划（主表）
 CREATE TABLE training_plans (

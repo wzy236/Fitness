@@ -1439,7 +1439,8 @@ async function saveBodyMetrics() {
   const bf    = parseFloat(document.getElementById('body-fat').value);
   const waist = parseFloat(document.getElementById('body-waist').value);
   const hip   = parseFloat(document.getElementById('body-hip').value);
-  if (!w && !bf && !waist && !hip) { showToast('请至少填写一项体测数据', 'error'); return; }
+  const girth = _girthPayload('body');
+  if (!w && !bf && !waist && !hip && !Object.keys(girth).length) { showToast('请至少填写一项体测数据', 'error'); return; }
   const date = document.getElementById('body-date').value;
   const time = document.getElementById('body-time').value || '00:00';
   const btn = document.getElementById('body-save-btn');
@@ -1451,13 +1452,35 @@ async function saveBodyMetrics() {
       body_fat: bf    || null,
       waist:    waist || null,
       hip:      hip   || null,
+      ...girth,
       notes:    document.getElementById('body-notes').value.trim()
     });
     showToast('✓ 体测数据已保存', 'success');
-    ['body-weight','body-fat','body-waist','body-hip','body-notes'].forEach(id => document.getElementById(id).value = '');
+    ['body-weight','body-fat','body-waist','body-hip','body-chest','body-thigh','body-arm','body-notes'].forEach(id => document.getElementById(id).value = '');
     setTodayDates();
-  } catch (e) { showToast('保存失败：' + e.message, 'error'); }
+  } catch (e) { showToast(_girthError(e), 'error'); }
   finally { setLoading(btn, false, '保存体测数据'); }
+}
+
+const GIRTH_FIELDS = [['chest', '胸围'], ['thigh', '大腿围'], ['arm', '手臂围']];
+const GIRTH_SQL = 'ALTER TABLE body_metrics ADD COLUMN IF NOT EXISTS chest DECIMAL(5,1), ADD COLUMN IF NOT EXISTS thigh DECIMAL(5,1), ADD COLUMN IF NOT EXISTS arm DECIMAL(5,1);';
+
+// Only sends filled fields (plus clears on columns the record already has), so databases without the new columns keep working.
+function _girthPayload(prefix, record = null) {
+  const out = {};
+  GIRTH_FIELDS.forEach(([k]) => {
+    const v = parseFloat(document.getElementById(`${prefix}-${k}`).value);
+    if (v) out[k] = v;
+    else if (record && k in record) out[k] = null;
+  });
+  return out;
+}
+
+function _girthError(e) {
+  const m = e.message || '';
+  return GIRTH_FIELDS.some(([k]) => m.includes(k))
+    ? `保存失败：数据库还没有胸围/大腿围/手臂围这几列，请先在 Supabase SQL Editor 执行：${GIRTH_SQL}`
+    : '保存失败：' + m;
 }
 
 // ── Body Tag Buttons ──
@@ -1538,8 +1561,8 @@ function renderBodyChart() {
     return r[metric] != null && (!from || d >= from) && (!to || d <= to);
   }).slice().sort((a, b) => a.measured_at < b.measured_at ? -1 : 1);
 
-  const COLORS = { weight_am: '#f97316', weight_pm: '#a78bfa', body_fat: '#22c55e', waist: '#3b82f6', hip: '#ec4899' };
-  const LABELS = { weight: '体重 (kg)', body_fat: '体脂率 (%)', waist: '腰围 (cm)', hip: '臀围 (cm)' };
+  const COLORS = { weight_am: '#f97316', weight_pm: '#a78bfa', body_fat: '#22c55e', waist: '#3b82f6', hip: '#ec4899', chest: '#eab308', thigh: '#14b8a6', arm: '#f43f5e' };
+  const LABELS = { weight: '体重 (kg)', body_fat: '体脂率 (%)', waist: '腰围 (cm)', hip: '臀围 (cm)', chest: '胸围 (cm)', thigh: '大腿围 (cm)', arm: '手臂围 (cm)' };
 
   let series = [];
   if (metric === 'weight' && period === 'daily') {
@@ -2056,6 +2079,9 @@ function renderCard(r) {
           ${r.body_fat ? `<span class="metric-val bf" style="margin-left:.5rem">${r.body_fat}</span><span class="metric-label">% 体脂</span>` : ''}
           ${r.waist    ? `<span class="metric-val" style="margin-left:.5rem;color:var(--purple)">${r.waist}</span><span class="metric-label">cm 腰</span>` : ''}
           ${r.hip      ? `<span class="metric-val" style="margin-left:.5rem;color:var(--blue)">${r.hip}</span><span class="metric-label">cm 臀</span>` : ''}
+          ${r.chest    ? `<span class="metric-val" style="margin-left:.5rem;color:var(--blue)">${r.chest}</span><span class="metric-label">cm 胸</span>` : ''}
+          ${r.thigh    ? `<span class="metric-val" style="margin-left:.5rem;color:var(--blue)">${r.thigh}</span><span class="metric-label">cm 腿</span>` : ''}
+          ${r.arm      ? `<span class="metric-val" style="margin-left:.5rem;color:var(--blue)">${r.arm}</span><span class="metric-label">cm 臂</span>` : ''}
         </div>
         ${r.notes ? `<div class="history-notes">${r.notes}</div>` : ''}
       </div>
@@ -2116,8 +2142,8 @@ function exportCSV(type) {
         `"${(r.notes || '').replace(/"/g, '""')}"`].join(',')).join('\n');
   }
   if (type === 'body') {
-    csv = 'measured_at,weight_kg,body_fat_pct,waist_cm,hip_cm,notes\n' +
-      data.map(r => [r.measured_at, r.weight ?? '', r.body_fat ?? '', r.waist ?? '', r.hip ?? '',
+    csv = 'measured_at,weight_kg,body_fat_pct,waist_cm,hip_cm,chest_cm,thigh_cm,arm_cm,notes\n' +
+      data.map(r => [r.measured_at, r.weight ?? '', r.body_fat ?? '', r.waist ?? '', r.hip ?? '', r.chest ?? '', r.thigh ?? '', r.arm ?? '',
         `"${(r.notes || '').replace(/"/g, '""')}"`].join(',')).join('\n');
   }
 
@@ -2207,8 +2233,8 @@ async function exportAllData() {
       type: 'body',
       dateKey: 'measured_at',
       name: `体测数据${rangeLabel || '_' + today}.csv`,
-      build: data => 'measured_at,weight_kg,body_fat_pct,waist_cm,hip_cm,notes\n' +
-        data.map(r => [r.measured_at, r.weight ?? '', r.body_fat ?? '', r.waist ?? '', r.hip ?? '',
+      build: data => 'measured_at,weight_kg,body_fat_pct,waist_cm,hip_cm,chest_cm,thigh_cm,arm_cm,notes\n' +
+        data.map(r => [r.measured_at, r.weight ?? '', r.body_fat ?? '', r.waist ?? '', r.hip ?? '', r.chest ?? '', r.thigh ?? '', r.arm ?? '',
           `"${(r.notes || '').replace(/"/g, '""')}"`].join(',')).join('\n')
     }
   ];
@@ -2322,7 +2348,7 @@ async function copyForAI() {
     text += `【体测数据（最近 ${body.length} 条）】\n`;
     body.forEach(r => {
       const t = new Date(r.measured_at).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });
-      text += `${t}：${r.weight ? '体重 ' + r.weight + 'kg' : ''}${r.body_fat ? '，体脂 ' + r.body_fat + '%' : ''}${r.waist ? '，腰围 ' + r.waist + 'cm' : ''}${r.hip ? '，臀围 ' + r.hip + 'cm' : ''}\n`;
+      text += `${t}：${r.weight ? '体重 ' + r.weight + 'kg' : ''}${r.body_fat ? '，体脂 ' + r.body_fat + '%' : ''}${r.waist ? '，腰围 ' + r.waist + 'cm' : ''}${r.hip ? '，臀围 ' + r.hip + 'cm' : ''}${r.chest ? '，胸围 ' + r.chest + 'cm' : ''}${r.thigh ? '，大腿围 ' + r.thigh + 'cm' : ''}${r.arm ? '，手臂围 ' + r.arm + 'cm' : ''}\n`;
     });
     text += '\n';
   }
@@ -2352,9 +2378,9 @@ const CI_SECTIONS = [
     { key: 'init_arm',   label: '手臂', scope: 'g' },
   ]},
   { title: '二、围度记录 · 最新 (cm)', grid: 5, fields: [
-    { key: 'cur_waist', label: '腰围', scope: 'd' }, { key: 'cur_thigh', label: '大腿', scope: 'g' },
-    { key: 'cur_chest', label: '胸围', scope: 'g' }, { key: 'cur_hip',   label: '臀围', scope: 'd' },
-    { key: 'cur_arm',   label: '手臂', scope: 'g' },
+    { key: 'cur_waist', label: '腰围', scope: 'd' }, { key: 'cur_thigh', label: '大腿', scope: 'd' },
+    { key: 'cur_chest', label: '胸围', scope: 'd' }, { key: 'cur_hip',   label: '臀围', scope: 'd' },
+    { key: 'cur_arm',   label: '手臂', scope: 'd' },
   ]},
   { title: '三、运动详情', fields: [
     { key: 'strength',    label: '力量训练明细（动作｜组数｜重量｜次数｜休息）', type: 'textarea', scope: 'd', wide: true },
@@ -2438,10 +2464,10 @@ function _ciAutoValues(date, { body, workout, nutrition }) {
 
   auto.init_weight  = num(first('weight')?.weight);
   auto.today_weight = num(body.find(r => has(r, 'weight') && day(r) === date)?.weight);
-  auto.init_waist = num(first('waist')?.waist);
-  auto.init_hip   = num(first('hip')?.hip);
-  auto.cur_waist  = num(last('waist')?.waist);
-  auto.cur_hip    = num(last('hip')?.hip);
+  ['waist', 'hip', 'chest', 'thigh', 'arm'].forEach(k => {
+    auto[`init_${k}`] = num(first(k)?.[k]);
+    auto[`cur_${k}`]  = num(last(k)?.[k]);
+  });
 
   const exercises = workout.flatMap(w => w.exercises || []);
   const cardio = exercises.filter(e => e.category === '有氧');
@@ -2748,6 +2774,10 @@ function buildEditForm(type, r) {
           <label class="field-label">臀围</label>
           <div class="macro-input-wrap"><input type="number" id="edit-hip" class="macro-input" value="${r.hip ?? ''}" step="0.1" /><span class="macro-unit">cm</span></div>
         </div>
+        ${GIRTH_FIELDS.map(([k, label]) => `<div class="metric-card">
+          <label class="field-label">${label}</label>
+          <div class="macro-input-wrap"><input type="number" id="edit-${k}" class="macro-input" value="${r[k] ?? ''}" step="0.1" /><span class="macro-unit">cm</span></div>
+        </div>`).join('')}
       </div>
       <div><label class="field-label">备注</label>
         <textarea id="edit-body-notes" class="field-textarea">${r.notes || ''}</textarea></div>`;
@@ -2968,6 +2998,7 @@ async function submitEdit() {
         body_fat: parseFloat(document.getElementById('edit-bf').value) || null,
         waist:    parseFloat(document.getElementById('edit-waist').value) || null,
         hip:      parseFloat(document.getElementById('edit-hip').value) || null,
+        ..._girthPayload('edit', (cachedHistory.body || []).find(x => x.id === id)),
         notes:    document.getElementById('edit-body-notes').value.trim()
       };
     }
@@ -2994,7 +3025,7 @@ async function submitEdit() {
     closeEditModal();
     showToast('✓ 修改已保存', 'success');
   } catch (e) {
-    showToast('保存失败：' + e.message, 'error');
+    showToast(type === 'body' ? _girthError(e) : '保存失败：' + e.message, 'error');
   } finally {
     btn.disabled = false; btn.textContent = '保存修改';
   }
